@@ -139,6 +139,9 @@ extension CollectionViewMessageListV3.Coordinator {
                     .transaction { $0.disablesAnimations = true }
                     .environmentObject(vm)
                     .environment(\.chatSearchHighlights, vm.chatSearch.highlights)
+                    // [FIX-261026-08] Tool capsules end short of a trailing
+                    // preview thumbnail.
+                    .environment(\.toolCapsuleCap, previewTuck.capsuleCap)
                 ), hostParent: viewController))
 
             case .toolGroup(let msgId, let firstBlockId):
@@ -160,6 +163,7 @@ extension CollectionViewMessageListV3.Coordinator {
                         maxWidth: width
                     )
                     .transaction { $0.disablesAnimations = true }
+                    .environment(\.toolCapsuleCap, previewTuck.capsuleCap)
                 ), hostParent: viewController))
 
             case .assistantFooter(let msgId):
@@ -261,7 +265,7 @@ extension CollectionViewMessageListV3.Coordinator {
                           let i = messageIndex[mid], i < messages.count,
                           let block = messages[i].blocks.first(where: { $0.id == bid }),
                           block.kind == .text else { return false }
-                    return !block.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    return !AssistantTextVisibility.rendersNothing(block.content)
                 }()
 
                 // [T-ios-memo-key-ignores-render-state] Look the memo up under
