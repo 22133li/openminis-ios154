@@ -1659,12 +1659,17 @@ enum MinisPrivilegedBridge {
     /// services. Construct it through the ObjC runtime instead.
     /// Options 1<<12 is NSXPCConnectionPrivileged (system-domain daemon).
     private static func makePrivilegedConnection() -> NSXPCConnection? {
+        // alloc is a CLASS method: class_getMethodImplementation searches
+        // instance methods and returns the forwarding trampoline for a
+        // missing selector, which raises "+[NSXPCConnection alloc]:
+        // unrecognized selector" when called (1.41-2 crash on first
+        // privileged_shell call). Look it up as a class method instead.
         let allocSel = NSSelectorFromString("alloc")
-        guard let allocImp = class_getMethodImplementation(NSXPCConnection.self, allocSel) else {
+        guard let allocMethod = class_getClassMethod(NSXPCConnection.self, allocSel) else {
             return nil
         }
         typealias AllocFn = @convention(c) (AnyClass, Selector) -> AnyObject
-        let instance = unsafeBitCast(allocImp, to: AllocFn.self)(NSXPCConnection.self, allocSel)
+        let instance = unsafeBitCast(method_getImplementation(allocMethod), to: AllocFn.self)(NSXPCConnection.self, allocSel)
         let initSel = NSSelectorFromString("initWithMachServiceName:options:")
         guard let method = class_getInstanceMethod(NSXPCConnection.self, initSel) else {
             return nil
