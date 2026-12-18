@@ -50,11 +50,16 @@ struct ChatVerticalBarItems: View, Equatable {
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
             .toolbar {
-                if key.usesVerticalBar {
-                    // One group, no spacers, default placement; it outranks
-                    // every other item, so the top group's "..." and the rest
-                    // overflow before these.
-                    ToolbarItemGroup(placement: .bottomBar) {
+                // [ios15-backport] A conditional ToolbarItemGroup inside the
+                // builder is ambiguous between the two toolbar(content:)
+                // overloads on the iOS 15 toolchain (see ChatToolbarHost);
+                // the group stays unconditional (empty outside the vertical
+                // bar) and the condition moves inside it.
+                // One group, no spacers, default placement; it outranks
+                // every other item, so the top group's "..." and the rest
+                // overflow before these.
+                ToolbarItemGroup(placement: .bottomBar) {
+                    if key.usesVerticalBar {
                         // [FEAT-261030-09] Above the scroll jumps, as the
                         // floating button is above the scroll buttons.
                         PendingAskBarItem(sessionId: key.sessionId)
@@ -70,8 +75,8 @@ struct ChatVerticalBarItems: View, Equatable {
                         }
                         ReadRepliesBarItem(onSetEnabled: onSetReadReplies)
                     }
-                    .minisVisibilityPriority(.highest)
                 }
+                .minisVisibilityPriority(.highest)
             }
     }
 

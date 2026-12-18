@@ -1153,8 +1153,11 @@ struct MinisLinkPreviewView: View {
                             Image(systemName: "xmark")
                         }
                     }
-                    if canFloat {
-                        ToolbarItem(placement: .primaryAction) {
+                    // [ios15-backport] Conditional ToolbarItem is ambiguous
+                    // on the iOS 15 toolchain (see ChatToolbarHost); item
+                    // unconditional, condition inside it.
+                    ToolbarItem(placement: .primaryAction) {
+                        if canFloat {
                             Button { floatPage() } label: {
                                 Image(systemName: "pip.enter")
                             }

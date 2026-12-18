@@ -823,7 +823,7 @@ struct FileItemRow<Actions: View>: View {
                 .lineLimit(1)
             }
             // The separator starts under the name, not under the icon.
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            .listRowSeparatorLeading15()
 
             Spacer(minLength: 8)
 
@@ -836,7 +836,7 @@ struct FileItemRow<Actions: View>: View {
                     Menu { actions() } label: {
                         roundButtonLabel("ellipsis")
                     }
-                    .menuStyle(.button)
+                    .menuStyleButton15()
                     .buttonStyle(.borderless)
                     .accessibilityLabel(AppLocalized("More"))
 
@@ -897,6 +897,33 @@ struct FileItemRow<Actions: View>: View {
             .background(Color(UIColor.tertiarySystemFill), in: Circle())
             .frame(width: Self.buttonHitSize, height: Self.buttonHitSize)
             .contentShape(Rectangle())
+    }
+}
+
+private extension View {
+    // [ios15-backport] HorizontalAlignment.listRowSeparatorLeading is
+    // iOS 16+; on iOS 15 the row keeps the default separator inset
+    // (visual only - the separator starts under the icon there).
+    @ViewBuilder
+    func listRowSeparatorLeading15() -> some View {
+        if #available(iOS 16.0, *) {
+            self.alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        } else {
+            self
+        }
+    }
+
+    // [ios15-backport] ButtonMenuStyle (.menuStyle(.button)) is iOS 16+;
+    // on iOS 15 the menu keeps the default style. Both call sites style
+    // their own label and follow with .buttonStyle, so only the pressed
+    // treatment may differ there.
+    @ViewBuilder
+    func menuStyleButton15() -> some View {
+        if #available(iOS 16.0, *) {
+            self.menuStyle(.button)
+        } else {
+            self
+        }
     }
 }
 
@@ -2064,7 +2091,7 @@ struct PathBreadcrumbBar: View {
                 .frame(minWidth: Self.minHitSize, minHeight: Self.minHitSize)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button)
+        .menuStyleButton15()
         .buttonStyle(.plain)
         .accessibilityLabel(AppLocalized("More"))
     }

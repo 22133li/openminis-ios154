@@ -288,29 +288,37 @@ struct UsageStatsView: View {
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
 
-                Chart(r.series, id: \.start) { b in
-                    BarMark(x: .value("Time", b.start, unit: unit),
-                            y: .value("Tokens", b.total))
-                        .foregroundStyle(b.start == selectedBucket ? Color.accentColor : Color.accentColor.opacity(0.55))
-                }
-                .chartYAxis {
-                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
-                        AxisGridLine()
-                        AxisValueLabel {
-                            if let v = value.as(Int64.self) { Text(UsageFormat.tokens(v)) }
+                // [ios15-backport] Swift Charts (and SpatialTapGesture) is
+                // iOS 16+; on 15 the same series draws as plain bars below.
+                Group {
+                    if #available(iOS 16.0, *) {
+                        Chart(r.series, id: \.start) { b in
+                            BarMark(x: .value("Time", b.start, unit: unit),
+                                    y: .value("Tokens", b.total))
+                                .foregroundStyle(b.start == selectedBucket ? Color.accentColor : Color.accentColor.opacity(0.55))
                         }
-                    }
-                }
-                .chartOverlay { proxy in
-                    GeometryReader { geo in
-                        Rectangle().fill(.clear).contentShape(Rectangle())
-                            .gesture(SpatialTapGesture().onEnded { tap in
-                                let x = tap.location.x - geo[proxy.plotAreaFrame].origin.x
-                                guard let date: Date = proxy.value(atX: x) else { return }
-                                // The bucket holding the tapped date; tap it again to clear.
-                                let hit = r.series.last { $0.start <= date }?.start
-                                selectedBucket = hit == selectedBucket ? nil : hit
-                            })
+                        .chartYAxis {
+                            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                                AxisGridLine()
+                                AxisValueLabel {
+                                    if let v = value.as(Int64.self) { Text(UsageFormat.tokens(v)) }
+                                }
+                            }
+                        }
+                        .chartOverlay { proxy in
+                            GeometryReader { geo in
+                                Rectangle().fill(.clear).contentShape(Rectangle())
+                                    .gesture(SpatialTapGesture().onEnded { tap in
+                                        let x = tap.location.x - geo[proxy.plotAreaFrame].origin.x
+                                        guard let date: Date = proxy.value(atX: x) else { return }
+                                        // The bucket holding the tapped date; tap it again to clear.
+                                        let hit = r.series.last { $0.start <= date }?.start
+                                        selectedBucket = hit == selectedBucket ? nil : hit
+                                    })
+                            }
+                        }
+                    } else {
+                        trendBarsFallback(r)
                     }
                 }
                 .frame(height: 180)
@@ -321,6 +329,32 @@ struct UsageStatsView: View {
                 } ?? UsageFormat.tokens(r.totals.total)))
             }
             .padding(.vertical, 4)
+        }
+    }
+
+    /// [ios15-backport] The trend without Swift Charts: one bar per bucket,
+    /// height proportional to the peak, tap a bar to select it (tap again to
+    /// clear) - the same selection the chart's overlay makes, feeding the
+    /// same label above. Lost vs the chart: axis tick labels and the time
+    /// scale's spacing (buckets are evenly spaced here, which they already
+    /// are for hour/day/week/month granularity); every number stays.
+    @ViewBuilder
+    private func trendBarsFallback(_ r: UsageReport) -> some View {
+        let peakTotal = max(r.series.map(\.total).max() ?? 0, 1)
+        HStack(alignment: .bottom, spacing: 1) {
+            ForEach(r.series, id: \.start) { b in
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(b.start == selectedBucket ? Color.accentColor : Color.accentColor.opacity(0.55))
+                        .frame(height: max(2, 180 * Double(b.total) / Double(peakTotal)))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    selectedBucket = b.start == selectedBucket ? nil : b.start
+                }
+            }
         }
     }
 

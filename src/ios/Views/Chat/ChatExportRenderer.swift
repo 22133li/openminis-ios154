@@ -322,6 +322,12 @@ private struct ChatExportHeaderView: View {
     /// bitmap (see `avatar`). Nil only if rendering fails; the emoji sparkle is
     /// drawn instead.
     @MainActor private static let defaultSparkle: UIImage? = {
+        // [ios15-backport] ImageRenderer is iOS 16+. On 15 return nil and
+        // `avatar` draws the emoji sparkle instead (the fallback above).
+        // A UIHostingController/drawHierarchy snapshot is NOT a substitute:
+        // it goes through CALayer.render, which ignores the gradient mask
+        // and brings back the filled-square bug [FIX-261107-03] fixed.
+        guard #available(iOS 16.0, *) else { return nil }
         let points = avatarSize * glyphScale
         let renderer = ImageRenderer(content:
             Image(systemName: "sparkles")

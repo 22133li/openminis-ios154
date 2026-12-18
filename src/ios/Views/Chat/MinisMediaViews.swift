@@ -1390,8 +1390,12 @@ struct MinisHTMLPreviewView: View {
                             .contentShape(Rectangle())
                             .onTapGesture { showFullPath.toggle() }
                     }
-                    if FloatingWindowStore.shared.canFloatInActiveChat {
-                        ToolbarItem(placement: .primaryAction) {
+                    // [ios15-backport] A conditional ToolbarItem inside the
+                    // builder is ambiguous between the two toolbar(content:)
+                    // overloads on the iOS 15 toolchain (see ChatToolbarHost);
+                    // the item stays unconditional, condition inside it.
+                    ToolbarItem(placement: .primaryAction) {
+                        if FloatingWindowStore.shared.canFloatInActiveChat {
                             Button { floatPage() } label: {
                                 Image(systemName: "pip.enter")
                             }

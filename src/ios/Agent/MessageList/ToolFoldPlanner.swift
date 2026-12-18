@@ -371,6 +371,9 @@ extension ToolFoldPlanner {
         case .browserTool: return "browser"
         case .readImageTool: return "read_image"
         case .memoryTool: return "memory"
+        // [ios15-backport] .vaultTool exists only in this backport (see
+        // input(for:)); "vault" matches every other toolName switch.
+        case .vaultTool: return "vault"
         case .delegateTool: return "delegate"
         case .userAskTool: return "user_ask"
         case .text: return "text"

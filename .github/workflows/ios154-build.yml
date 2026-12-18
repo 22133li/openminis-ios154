@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -94,7 +94,7 @@ jobs:
           path: build/ipa/Minis-iOS154.ipa
 
   uitest:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     needs: build
     steps:
@@ -108,7 +108,7 @@ jobs:
         run: |
           cd src/ios
           # 找一个可用的 iPhone 模拟器
-          SIM=$(xcrun simctl list devices available | grep "iPhone 16" | head -1 | sed -E 's/.*\(([-A-F0-9]+)\).*/\1/')
+          SIM=$(xcrun simctl list devices available | grep "iPhone" | head -1 | sed -E 's/.*\(([-A-F0-9]+)\).*/\1/')
           echo "Using simulator: $SIM"
           xcodebuild test \
             -project Minis.xcodeproj \

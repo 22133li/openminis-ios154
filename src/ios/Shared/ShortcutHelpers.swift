@@ -43,10 +43,13 @@ enum ShortcutNotification {
         content.categoryIdentifier = categoryId
         content.userInfo = ["sessionId": sessionId]
 
-        // [T-mac-dock-badge] Through the badge ledger, not "icon + 1". The
-        // ledger lives on the main actor; post() stays fire-and-forget.
+        // [T-mac-dock-badge] Through the badge ledger, not "icon + 1":
+        // [FIX-261027-33] replaced the unseen-notification counter with
+        // appBadgeTotal() (unread + running conversations, applied to the
+        // icon and returned for this notification). The ledger lives on
+        // the main actor; post() stays fire-and-forget.
         Task { @MainActor in
-            content.badge = NSNumber(value: BackgroundKeepAliveManager.shared.noteUnseenNotification())
+            content.badge = NSNumber(value: BackgroundKeepAliveManager.shared.appBadgeTotal())
             let request = UNNotificationRequest(
                 identifier: id,
                 content: content,

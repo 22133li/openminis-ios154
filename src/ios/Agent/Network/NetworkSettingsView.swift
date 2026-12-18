@@ -558,7 +558,8 @@ private struct AddProviderRoutesView: View {
                             if selected.contains(instance.id) {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(Color.accentColor)
-                                    .fontWeight(.semibold)
+                                    // [ios15-backport] View.fontWeight is iOS 16+.
+                                    .font(.body.weight(.semibold))
                             }
                         }
                         .contentShape(Rectangle())

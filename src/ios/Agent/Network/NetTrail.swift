@@ -437,9 +437,16 @@ final class NetTrailSessionDelegate: NSObject, URLSessionDataDelegate {
         return super.forwardingTarget(for: aSelector)
     }
 
+    // [ios15-backport] URLSessionTaskDelegate's didCreateTask is iOS 16+:
+    // iOS 15 never calls this, so there is no net.task+ breadcrumb (and
+    // taskEnded's in-flight entry) there - net.conn / net.path still
+    // report, and no request behaviour changes. The definition itself
+    // uses only iOS 15 types; only the forwarding call needs the guard.
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         NetTrail.taskCreated(task)
-        (inner as? URLSessionTaskDelegate)?.urlSession?(session, didCreateTask: task)
+        if #available(iOS 16.0, *) {
+            (inner as? URLSessionTaskDelegate)?.urlSession?(session, didCreateTask: task)
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
