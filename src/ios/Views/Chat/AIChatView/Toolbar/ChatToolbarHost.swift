@@ -1173,8 +1173,12 @@ struct ChatNavMenuBarItemInstaller: UIViewRepresentable {
                 let install: () -> Void = { [weak self] in self?.ensureInstalled(reason: "kvo") }
                 observations = [
                     target.observe(\.rightBarButtonItems, options: [.new]) { _, _ in install() },
-                    target.observe(\.trailingItemGroups, options: [.new]) { _, _ in install() },
                 ]
+                // trailingItemGroups is iOS 16+; on 15.4 rightBarButtonItems
+                // KVO alone covers the reinstall trigger.
+                if #available(iOS 16.0, *) {
+                    observations.append(target.observe(\.trailingItemGroups, options: [.new]) { _, _ in install() })
+                }
                 ChatNavMenuBarItem.logger.info("[NavMenu] attach host=\(type(of: vc))")
             }
             // [FIX-261106-03] The page now in the window owns this bar.

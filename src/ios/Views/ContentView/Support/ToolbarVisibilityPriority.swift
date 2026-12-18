@@ -30,12 +30,11 @@ enum MinisToolbarPriority {
 
 extension ToolbarContent {
     /// See `MinisToolbarPriority`.
-    @ToolbarContentBuilder
-    func minisVisibilityPriority(_ priority: MinisToolbarPriority) -> some ToolbarContent {
-        if #available(iOS 27.0, *) {
-            self.visibilityPriority(priority.system)
-        } else {
-            self
-        }
+    /// iOS 15 backport: ToolbarContentBuilder's buildEither is iOS 16+, so
+    /// the conditional cannot compile at a 15.4 deployment target. Priority
+    /// is an iOS 27-only refinement and a no-op below 27 upstream, so the
+    /// 15.4 build keeps the no-op on every OS (27 priority降级, recorded).
+    func minisVisibilityPriority(_ priority: MinisToolbarPriority) -> Self {
+        self
     }
 }
