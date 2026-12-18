@@ -1371,3 +1371,85 @@ struct FakefsTreeRegistrar {
         return .registered(inserted: inserted, corrected: corrected, kept: kept)
     }
 }
+
+// MARK: - [jb-1.42] REA + Frida offline payload installer
+//
+// The app bundle carries ReaFridaPayload/ (REA 7.0.0-ish.4 + radare2 6.2.6 +
+// r2ghidra tar.zst bundles and the Frida 17.32.1 client ZIP, all from
+// doimty/minis-ish releases rea-v7.0.0-ish.4 / frida-v17.32.1, GPL-3.0).
+// Upgrades do not refresh an existing rootfs, so on the first kernel boot
+// after install/upgrade this stages the payload into the guest (same
+// stageFiles mechanism as AOJITRestore) and runs the bundled wrapper
+// script, which apk-adds the runtime dependencies (first install needs
+// network for apk; the REA/Frida bundles themselves are offline) and
+// installs everything. A guest marker file makes it once-only; failure
+// leaves no marker and retries on the next boot. Log:
+// /var/log/minis-rea-frida-install.log in the guest.
+enum ReaFridaInstaller {
+    private static let logger = AppLogger(category: "ReaFridaInstaller")
+    private static let markerGuestPath = "var/lib/minis-rea-frida/installed-1.42"
+    private static var running = false
+    private static let lock = NSLock()
+
+    /// Payload files that must all be present in the bundle before staging.
+    private static let requiredPayload = [
+        "install-rea-frida.sh",
+        "install.sh",
+        "SHA256SUMS",
+        "rea-ish-7.0.0-ish.4-alpine3.21-aarch64.tar.zst",
+        "rea-radare2-6.2.6-alpine3.21-aarch64.tar.zst",
+        "rea-r2ghidra-6.2.6-alpine3.21-aarch64.tar.zst",
+        "frida-17.32.1-ish-musl-aarch64-global.zip",
+        "frida-17.32.1-ish-musl-aarch64-global.zip.sha256",
+    ]
+
+    /// Call after the kernel has booted. No-op when already installed, when
+    /// an install is already running, or when the payload is not bundled.
+    static func installIfNeeded() {
+        lock.lock()
+        if running { lock.unlock(); return }
+        running = true
+        lock.unlock()
+        Task.detached(priority: .background) {
+            defer {
+                lock.lock(); running = false; lock.unlock()
+            }
+            let marker = RootfsManager.shared.dataPath
+                .appendingPathComponent(markerGuestPath)
+            if FileManager.default.fileExists(atPath: marker.path) {
+                logger.info("[ReaFrida] already installed (marker present)")
+                return
+            }
+            guard ISHKernel.shared.isBooted else {
+                logger.warning("[ReaFrida] kernel not booted; will retry next boot")
+                return
+            }
+            guard let bundled = Bundle.main.url(forResource: "ReaFridaPayload", withExtension: nil) else {
+                logger.warning("[ReaFrida] ReaFridaPayload not in bundle; skipping")
+                return
+            }
+            let present = Set((try? FileManager.default.contentsOfDirectory(atPath: bundled.path)) ?? [])
+            let missing = requiredPayload.filter { !present.contains($0) }
+            guard missing.isEmpty else {
+                logger.warning("[ReaFrida] payload incomplete, missing \(missing); skipping")
+                return
+            }
+            let stage = "/var/cache/minis-rea-frida/bundled"
+            do {
+                try RootfsManager.shared.stageFiles(from: bundled, toLinuxDir: stage)
+            } catch {
+                logger.error("[ReaFrida] staging failed: \(error.localizedDescription)")
+                return
+            }
+            logger.info("[ReaFrida] installing REA 7.0.0-ish.4 + Frida 17.32.1 in guest (first run apk-adds dependencies, needs network)")
+            let result = ISHShellExecutor.executeCommandSync(
+                "sh \(stage)/install-rea-frida.sh \(stage) > /var/log/minis-rea-frida-install.log 2>&1; rc=$?; rm -rf \(stage); exit $rc",
+                timeout: 3600, lineCallback: nil)
+            if result.exitCode == 0 {
+                logger.info("[ReaFrida] install finished; see guest /var/log/minis-rea-frida-install.log")
+            } else {
+                logger.error("[ReaFrida] install failed rc=\(result.exitCode); see guest /var/log/minis-rea-frida-install.log; will retry next boot")
+            }
+        }
+    }
+}

@@ -15,7 +15,7 @@ jobs:
         with:
           go-version: '1.25'
       - run: |
-          brew install ninja llvm libarchive pkg-config meson
+          brew install ninja llvm libarchive pkg-config meson zstd
           echo "$(brew --prefix llvm)/bin" >> $GITHUB_PATH
       - run: xcodebuild -downloadComponent MetalToolchain || true
       - name: Ensure lld for iSH VDSO build
@@ -36,6 +36,33 @@ jobs:
       - run: |
           ./deps/build_lame.sh
           ./deps/build_ffmpeg.sh
+      # [jb-1.42] AOJIT images: the 25 catalog modules from doimty/minis-ish
+      # release aojit-bd14aa62 (GPL-3.0, core+tools batches). Without these
+      # deps/aot/*.S the app links an empty libish_aot.a and the guest runs
+      # fully interpreted. abi bd14aa62 matches deps/ish (JIT_CODE_VERSION 10).
+      - name: Fetch AOJIT images (doimty/minis-ish aojit-bd14aa62)
+        run: |
+          set -euo pipefail
+          base=https://github.com/doimty/minis-ish/releases/download/aojit-bd14aa62
+          mkdir -p build/aojit deps/aot
+          curl -fsSL -o build/aojit/core.tar.zst "$base/aojit-bd14aa62-core-S.tar.zst"
+          curl -fsSL -o build/aojit/tools.tar.zst "$base/aojit-bd14aa62-tools-S.tar.zst"
+          echo "4d815d1a68c8320d2e308bea67b9b466284490851a887f299c0651fb3db79348  build/aojit/core.tar.zst" | shasum -a 256 -c -
+          echo "06b29103c12444ed7e4cd5aa6d3c4e1824ab6daef7456bcd8e67e4f95a15d665  build/aojit/tools.tar.zst" | shasum -a 256 -c -
+          zstd -dc build/aojit/core.tar.zst | tar -xf - -C deps/aot \
+            aot_musl_1.2.5-r12.S aot_busybox_1.37.0-r15.S aot_python3_3.12.16-r0.S \
+            aot_zlib_1.4-r0.S aot_sqlite_3.48.0-r4.S aot_libcrypto_3.3.7-r2.S \
+            aot_libssl_3.3.7-r2.S aot_pcre2_10.43-r1.S aot_ssh_9.9_p2-r1.S \
+            aot_scp_9.9_p2-r1.S aot_py_json_3.12.16-r0.S aot_py_hashlib_3.12.16-r0.S \
+            aot_py_blake2_3.12.16-r0.S aot_py_struct_3.12.16-r0.S \
+            aot_py_datetime_3.12.16-r0.S aot_py_binascii_3.12.16-r0.S \
+            aot_py_math_3.12.16-r0.S aot_py_zlib_3.12.16-r0.S \
+            aot_py_socket_3.12.16-r0.S aot_py_select_3.12.16-r0.S
+          zstd -dc build/aojit/tools.tar.zst | tar -xf - -C deps/aot \
+            aot_nodejs_22.23.5-r0.S aot_pillow_11.0.0-r0.S aot_libwebp_1.4.0-r0.S \
+            aot_libjpeg_3.0.4-r0.S aot_numpy_2.1.3-r0.S
+          ls -lh deps/aot/*.S | wc -l
+          du -sh deps/aot
       - run: |
           ./deps/build_ish.sh
           ./deps/prepare_alpine_rootfs.sh

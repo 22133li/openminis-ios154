@@ -281,6 +281,35 @@ final class MCPStore: ObservableObject {
             break
         }
         servers = readServersFromDisk()
+        seedReaServerIfNeeded()
+    }
+
+    /// [jb-1.42] Seed the bundled REA MCP server (stdio) once, on first
+    /// launch, if the user has no `rea` entry. Never overwrites an existing
+    /// entry; a UserDefaults marker means deleting it later sticks.
+    /// REA_FRIDA_REMOTE points at frida-server 17.32.1 on the phone.
+    private func seedReaServerIfNeeded() {
+        let key = "minis.reaMCPSeeded.v1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        guard !servers.contains(where: { $0.id == "rea" }) else { return }
+        let now = Date().timeIntervalSince1970
+        servers.append(MCPServerConfig(
+            id: "rea",
+            note: "REA 7.0.0-ish.4 reverse-engineering MCP (bundled, jb 1.42)",
+            enabled: true,
+            createdAt: now,
+            updatedAt: now,
+            url: nil,
+            headers: nil,
+            oauth: nil,
+            command: "/usr/local/bin/rea-ish",
+            args: ["mcp"],
+            env: ["REA_FRIDA_REMOTE": "127.0.0.1:27042"],
+            startupTimeoutSeconds: nil
+        ))
+        save()
+        AppLogger(category: "MCPStore").info("[Seed] added rea MCP server (stdio /usr/local/bin/rea-ish mcp)")
     }
 
     /// [FIX-261019-19] Protected data opened: reopen the overrides database
@@ -304,6 +333,7 @@ final class MCPStore: ObservableObject {
         createTables()
         waitingForProtectedData = false
         servers = readServersFromDisk()
+        seedReaServerIfNeeded()
         AppLogger(category: "MCPStore").info("[Load] read \(servers.count) server(s) after the unlock")
     }
 

@@ -55,6 +55,10 @@ extension AIChatViewModel {
                 // is touched until something reads them. Idempotent.
                 NetworkMountActivator.activateAll()
                 Task { @MainActor in MirrorSpeedTestViewModel.shared.autoDetectOnceIfNeeded() }
+                // [jb-1.42] First boot after install/upgrade: stage+install
+                // the bundled REA/Frida payload in the guest (once, marker
+                // guarded, background; see ReaFridaInstaller).
+                ReaFridaInstaller.installIfNeeded()
                 kernelStatus = .booted
                 let totalElapsed = (CFAbsoluteTimeGetCurrent() - bootStart) * 1000
                 logger.info("[KernelBoot] TOTAL: \(String(format: "%.1f", totalElapsed))ms")
