@@ -1162,6 +1162,17 @@ extension AIChatViewModel {
                 toolSuccess = helperResult.success
             }
 
+        case "privileged_shell":
+            // [JB-FULL] Root daemon bridge (jailbreak build). Registered
+            // only in the containerless environment; if the daemon is not
+            // reachable the bridge returns a plain error result.
+            let privResult = await MinisPrivilegedBridge.executeTool(args: toolArgs)
+            if msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count {
+                messages[msgIdx].blocks[blockIdx].content = privResult.output
+            }
+            toolOutput = privResult.output
+            toolSuccess = privResult.success
+
         default:
             toolOutput = "Error: Unknown tool '\(tu.name)'"
             toolSuccess = false
@@ -1555,7 +1566,7 @@ extension AIChatViewModel {
 /// turn. Nothing else is ordered: writers, browser calls, sub agents and
 /// readers with no writer before them still start together.
 enum BatchToolOrder {
-    static let writers: Set<String> = ["shell_execute", "file_write", "file_edit"]
+    static let writers: Set<String> = ["shell_execute", "file_write", "file_edit", "privileged_shell"]
     static let readers: Set<String> = ["read_image", "file_read"]
 
     /// Indices of the writers a call at `index` must wait for (empty when it
@@ -1566,3 +1577,197 @@ enum BatchToolOrder {
     }
 }
 // END BatchToolOrder
+
+// MARK: - [JB-FULL] Privileged daemon bridge (minisd)
+//
+// Jailbreak build only. The deb installs a root daemon (minisd, launchd
+// Mach service com.openminis.app.service, on-demand) beside the app. The
+// daemon accepts a connection only from a peer carrying the private
+// com.openminis.app.client entitlement plus platform-application, checked
+// against the connection's audit token — this app is the only binary we
+// sign with that entitlement. Protocol: one XPC method taking a JSON
+// request as Data and replying with a JSON response as Data.
+//
+// In the sandboxed build nothing here runs: the tool is not registered
+// (isJailbreakEnvironment is false inside the app container) and the
+// daemon does not exist.
+
+@objc protocol MinisdXPCProtocol {
+    func perform(_ request: Data, withReply reply: @escaping (Data) -> Void)
+}
+
+enum MinisPrivilegedBridge {
+    static let serviceName = "com.openminis.app.service"
+
+    /// Containerless (platform-application + no-sandbox) installs get
+    /// mobile's home instead of an app container.
+    static var isJailbreakEnvironment: Bool {
+        let home = NSHomeDirectory()
+        return home == "/var/mobile" || home.hasSuffix("/var/mobile")
+    }
+
+    /// One request/response round trip. Never throws: transport failures
+    /// come back as ["ok": false, "error": ...].
+    static func perform(_ request: [String: Any], timeout: TimeInterval) async -> [String: Any] {
+        guard let payload = try? JSONSerialization.data(withJSONObject: request) else {
+            return ["ok": false, "error": "request is not JSON-serializable"]
+        }
+        return await withCheckedContinuation { continuation in
+            let box = ResumeOnceBox(continuation)
+            let connection = NSXPCConnection(machServiceName: serviceName, options: .privileged)
+            connection.remoteObjectInterface = NSXPCInterface(with: MinisdXPCProtocol.self)
+            connection.invalidationHandler = {
+                box.resume(["ok": false, "error": "minisd connection invalidated (daemon not installed or refused the connection)"])
+            }
+            connection.interruptionHandler = {
+                box.resume(["ok": false, "error": "minisd connection interrupted (daemon exited)"])
+            }
+            connection.resume()
+            let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+                box.resume(["ok": false, "error": "minisd XPC error: \(error.localizedDescription)"])
+                connection.invalidate()
+            } as? MinisdXPCProtocol
+            guard let proxy else {
+                box.resume(["ok": false, "error": "minisd proxy unavailable"])
+                connection.invalidate()
+                return
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                box.resume(["ok": false, "error": "minisd request timed out after \(Int(timeout))s"])
+                connection.invalidate()
+            }
+            proxy.perform(payload) { data in
+                if let obj = try? JSONSerialization.jsonObject(with: data),
+                   let dict = obj as? [String: Any] {
+                    box.resume(dict)
+                } else {
+                    box.resume(["ok": false, "error": "minisd returned a non-JSON response (\(data.count) bytes)"])
+                }
+                connection.invalidate()
+            }
+        }
+    }
+
+    private final class ResumeOnceBox {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<[String: Any], Never>?
+        init(_ continuation: CheckedContinuation<[String: Any], Never>) {
+            self.continuation = continuation
+        }
+        func resume(_ value: [String: Any]) {
+            lock.lock()
+            let cont = continuation
+            continuation = nil
+            lock.unlock()
+            cont?.resume(returning: value)
+        }
+    }
+
+    /// privileged_shell tool entry point. Maps the tool's action/args onto
+    /// daemon ops and formats the JSON response for the model.
+    static func executeTool(args: [String: Any]) async -> (output: String, success: Bool) {
+        let action = ((args["action"] as? String) ?? "exec").lowercased()
+        var request: [String: Any] = [:]
+        var timeout: TimeInterval = 60
+
+        func require(_ key: String) -> String? {
+            let v = (args[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (v?.isEmpty == false) ? v : nil
+        }
+
+        switch action {
+        case "exec":
+            guard let command = require("command") else {
+                return ("Error: privileged_shell action=exec requires a non-empty `command`.", false)
+            }
+            let t = (args["timeout"] as? NSNumber)?.intValue ?? 120
+            request = ["op": "exec", "command": command, "timeout": min(max(t, 1), 3600)]
+            timeout = TimeInterval(min(max(t, 1), 3600)) + 30
+        case "read_file":
+            guard let path = require("path") else {
+                return ("Error: privileged_shell action=read_file requires `path`.", false)
+            }
+            request = ["op": "read_file", "path": path, "max_bytes": 262_144]
+        case "write_file":
+            guard let path = require("path"), let content = args["content"] as? String else {
+                return ("Error: privileged_shell action=write_file requires `path` and `content`.", false)
+            }
+            request = ["op": "write_file", "path": path,
+                       "base64": Data(content.utf8).base64EncodedString()]
+        case "list_dir":
+            request = ["op": "list_dir", "path": require("path") ?? "/var/mobile"]
+        case "delete":
+            guard let path = require("path") else {
+                return ("Error: privileged_shell action=delete requires `path`.", false)
+            }
+            request = ["op": "delete", "path": path]
+        case "install_deb":
+            guard let path = require("path") else {
+                return ("Error: privileged_shell action=install_deb requires `path` to the .deb.", false)
+            }
+            request = ["op": "install_deb", "path": path]
+            timeout = 600
+        case "remove_package":
+            guard let package = require("package") else {
+                return ("Error: privileged_shell action=remove_package requires `package`.", false)
+            }
+            request = ["op": "remove_package", "package": package]
+            timeout = 600
+        case "respring":
+            request = ["op": "respring"]
+        case "read_log":
+            request = ["op": "read_log", "lines": 200]
+            if let path = require("path") { request["source"] = path }
+        case "ping":
+            request = ["op": "ping"]
+        default:
+            return ("Error: unknown privileged_shell action '\(action)'.", false)
+        }
+
+        let response = await perform(request, timeout: timeout)
+        return format(action: action, response: response)
+    }
+
+    private static func format(action: String, response: [String: Any]) -> (output: String, success: Bool) {
+        let ok = (response["ok"] as? Bool) ?? false
+        if !ok {
+            return ("Error: \(response["error"] as? String ?? "minisd request failed")", false)
+        }
+        switch action {
+        case "exec", "install_deb", "remove_package":
+            let exitCode = (response["exit_code"] as? NSNumber)?.intValue ?? -1
+            var out = ""
+            if let stdout = response["stdout"] as? String, !stdout.isEmpty {
+                out += stdout
+            }
+            if let stderr = response["stderr"] as? String, !stderr.isEmpty {
+                if !out.isEmpty && !out.hasSuffix("\n") { out += "\n" }
+                out += "[stderr]\n" + stderr
+            }
+            if (response["timed_out"] as? Bool) == true {
+                out += "\n[timed out]"
+            }
+            out += "\n[exit code: \(exitCode)]"
+            return (out, exitCode == 0)
+        case "read_file":
+            guard let b64 = response["base64"] as? String,
+                  let data = Data(base64Encoded: b64) else {
+                return ("Error: minisd read_file returned no data.", false)
+            }
+            let truncated = (response["truncated"] as? Bool) == true
+            if let text = String(data: data, encoding: .utf8) {
+                return (text + (truncated ? "\n[truncated]" : ""), true)
+            }
+            return ("[binary file: \(data.count) bytes\(truncated ? ", truncated" : "")]", true)
+        case "read_log":
+            return (response["text"] as? String ?? "", true)
+        default:
+            if let data = try? JSONSerialization.data(withJSONObject: response,
+                                                       options: [.prettyPrinted, .sortedKeys]),
+               let text = String(data: data, encoding: .utf8) {
+                return (text, true)
+            }
+            return ("\(response)", true)
+        }
+    }
+}

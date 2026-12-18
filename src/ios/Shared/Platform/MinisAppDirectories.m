@@ -98,11 +98,49 @@ static NSString *MinisMacRoot(void) {
 }
 #endif
 
+#if !TARGET_OS_OSX
+/// [JB-FULL] The jailbreak build runs as a platform application with
+/// no-sandbox: the system gives it no data container and NSHomeDirectory()
+/// is mobile's home (/var/mobile), shared with every other containerless
+/// app. Detect that case and root all app data at
+/// <home>/Documents/com.openminis.app, laid out like the sandbox
+/// (Documents/, Library/, Library/Application Support/, Library/Caches/),
+/// the same convention Apelin uses. In the sandboxed build the home is the
+/// app container (…/Containers/Data/Application/<uuid>) and nothing here
+/// changes. Data from the sideloaded / 1.41-1 build does NOT migrate: that
+/// container belongs to a different install identity.
+static NSString *MinisJailbreakDataRoot(void) {
+    static NSString *root;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *home = NSHomeDirectory();
+        if (![home isEqualToString:@"/var/mobile"] &&
+            ![home hasSuffix:@"/var/mobile"]) {
+            return;
+        }
+        root = [home stringByAppendingPathComponent:@"Documents/com.openminis.app"];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        for (NSString *sub in @[@"Documents", @"Library/Application Support",
+                                @"Library/Caches", @"tmp"]) {
+            [fm createDirectoryAtPath:[root stringByAppendingPathComponent:sub]
+          withIntermediateDirectories:YES attributes:nil error:NULL];
+        }
+    });
+    return root;
+}
+
+static NSString *MinisJailbreakPath(NSString *relative) {
+    NSString *root = MinisJailbreakDataRoot();
+    if (!root) return nil;
+    return relative.length ? [root stringByAppendingPathComponent:relative] : root;
+}
+#endif
+
 NSString *MinisHomeDirectory(void) {
 #if TARGET_OS_OSX
     return MinisEnsured(MinisMacRoot());
 #else
-    return NSHomeDirectory();
+    return MinisJailbreakPath(@"") ?: NSHomeDirectory();
 #endif
 }
 
@@ -110,7 +148,7 @@ NSString *MinisDocumentsDirectory(void) {
 #if TARGET_OS_OSX
     return MinisEnsured([MinisMacRoot() stringByAppendingPathComponent:@"Documents"]);
 #else
-    return MinisSearchPath(NSDocumentDirectory);
+    return MinisJailbreakPath(@"Documents") ?: MinisSearchPath(NSDocumentDirectory);
 #endif
 }
 
@@ -118,7 +156,7 @@ NSString *MinisLibraryDirectory(void) {
 #if TARGET_OS_OSX
     return MinisEnsured([MinisMacRoot() stringByAppendingPathComponent:@"Library"]);
 #else
-    return MinisSearchPath(NSLibraryDirectory);
+    return MinisJailbreakPath(@"Library") ?: MinisSearchPath(NSLibraryDirectory);
 #endif
 }
 
@@ -126,7 +164,7 @@ NSString *MinisApplicationSupportDirectory(void) {
 #if TARGET_OS_OSX
     return MinisEnsured([MinisMacRoot() stringByAppendingPathComponent:@"Library/Application Support"]);
 #else
-    return MinisSearchPath(NSApplicationSupportDirectory);
+    return MinisJailbreakPath(@"Library/Application Support") ?: MinisSearchPath(NSApplicationSupportDirectory);
 #endif
 }
 
@@ -136,6 +174,6 @@ NSString *MinisCachesDirectory(void) {
     if (fake) return MinisEnsured([fake stringByAppendingPathComponent:@"Library/Caches"]);
     return MinisEnsured([MinisSearchPath(NSCachesDirectory) stringByAppendingPathComponent:MinisBundleFolderName()]);
 #else
-    return MinisSearchPath(NSCachesDirectory);
+    return MinisJailbreakPath(@"Library/Caches") ?: MinisSearchPath(NSCachesDirectory);
 #endif
 }

@@ -257,6 +257,28 @@ extension AIChatViewModel {
             tools.append(Self.userAskToolDefinition)
         }
 
+        // [JB-FULL] Jailbreak build only: when the app runs containerless
+        // (platform-application + no-sandbox, home is /var/mobile) a root
+        // daemon (minisd) is installed beside it. Expose it as one tool.
+        // In the sandboxed build this never registers.
+        if MinisPrivilegedBridge.isJailbreakEnvironment {
+            tools.append(AgentToolDefinition(
+                name: "privileged_shell",
+                description: "Run privileged operations on the iOS device itself (jailbreak build). Unlike shell_execute (isolated Linux), this talks to the minisd root daemon: commands run as ROOT on iOS with full filesystem access. Use for device-level work: reading/writing files anywhere on the device, installing/removing .deb packages, respringing, reading system logs. Paths are real iOS paths (e.g. /var/mobile, /Applications, the jbroot). This is powerful and destructive-capable: double-check paths and commands, prefer read-only inspection first, and never run a command you would not run as root on the user's phone.",
+                parameters: [
+                    "tool_title": AgentToolParam(type: .string, description: "A concise 5-10 word summary of what this tool call does, shown to the user. Use the same language as the user."),
+                    "action": AgentToolParam(type: .string, description: "exec (default): run `command` as root via /bin/sh -c. read_file: read `path` (text returned inline). write_file: write `content` (UTF-8 text) to `path`. list_dir: list `path`. delete: delete `path` recursively. install_deb: dpkg -i the .deb at `path`, then uicache. remove_package: dpkg -r `package`, then uicache. respring: restart SpringBoard. read_log: tail the daemon log (or file at `path`). ping: check the daemon is alive and report uid/jbroot.", enumValues: ["exec", "read_file", "write_file", "list_dir", "delete", "install_deb", "remove_package", "respring", "read_log", "ping"]),
+                    "command": AgentToolParam(type: .string, description: "action=exec only: the shell command to run as root. Keep under 1000 chars; for longer scripts write a file first."),
+                    "path": AgentToolParam(type: .string, description: "Real iOS path for read_file/write_file/list_dir/delete/install_deb/read_log."),
+                    "content": AgentToolParam(type: .string, description: "action=write_file only: UTF-8 text content to write."),
+                    "package": AgentToolParam(type: .string, description: "action=remove_package only: Debian package id, e.g. com.example.tweak."),
+                    "timeout": AgentToolParam(type: .integer, description: "action=exec only: timeout in seconds (default 120, max 3600)."),
+                ],
+                required: ["tool_title"],
+                propertyOrdering: ["tool_title", "action", "command", "path", "content", "package", "timeout"]
+            ))
+        }
+
         return tools
     }
 
