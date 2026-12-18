@@ -12,6 +12,7 @@
 //
 
 import Foundation
+import ObjectiveC
 
 private let ctLogger = AppLogger(category: "AIChatVM")
 
@@ -1614,7 +1615,10 @@ enum MinisPrivilegedBridge {
         }
         return await withCheckedContinuation { continuation in
             let box = ResumeOnceBox(continuation)
-            let connection = NSXPCConnection(machServiceName: serviceName, options: .privileged)
+            guard let connection = makePrivilegedConnection() else {
+                box.resume(["ok": false, "error": "minisd connection could not be created"])
+                return
+            }
             connection.remoteObjectInterface = NSXPCInterface(with: MinisdXPCProtocol.self)
             connection.invalidationHandler = {
                 box.resume(["ok": false, "error": "minisd connection invalidated (daemon not installed or refused the connection)"])
@@ -1646,6 +1650,28 @@ enum MinisPrivilegedBridge {
                 connection.invalidate()
             }
         }
+    }
+
+
+    /// NSXPCConnection(machServiceName:options:) is marked unavailable in
+    /// the iOS SDK (macOS-only in the headers) although the initializer
+    /// exists at runtime and is how jailbreak apps reach launchd Mach
+    /// services. Construct it through the ObjC runtime instead.
+    /// Options 1<<12 is NSXPCConnectionPrivileged (system-domain daemon).
+    private static func makePrivilegedConnection() -> NSXPCConnection? {
+        let allocSel = NSSelectorFromString("alloc")
+        guard let allocImp = class_getMethodImplementation(NSXPCConnection.self, allocSel) else {
+            return nil
+        }
+        typealias AllocFn = @convention(c) (AnyClass, Selector) -> AnyObject
+        let instance = unsafeBitCast(allocImp, to: AllocFn.self)(NSXPCConnection.self, allocSel)
+        let initSel = NSSelectorFromString("initWithMachServiceName:options:")
+        guard let method = class_getInstanceMethod(NSXPCConnection.self, initSel) else {
+            return nil
+        }
+        typealias InitFn = @convention(c) (AnyObject, Selector, NSString, UInt) -> NSXPCConnection?
+        return unsafeBitCast(method_getImplementation(method), to: InitFn.self)(
+            instance, initSel, serviceName as NSString, 1 << 12)
     }
 
     private final class ResumeOnceBox {
